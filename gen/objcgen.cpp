@@ -430,11 +430,22 @@ size_t objcGetInstanceSize(llvm::Module &module, ClassDeclaration *decl, bool me
 
 // Gets the empty cache variable, and creates a reference to it
 // if needed.
+//
+// `_objc_empty_cache` is an external symbol provided by libobjc at
+// link time.  Each LLVM Module needs its own extern-declaration of
+// it — caching the `LLGlobalVariable*` in a process-global `static`
+// dangles the moment the originating module's IRState (and the
+// GlobalVariable that lived inside its `llvm::Module`) get
+// destroyed.  Subsequent modules then receive the freed pointer and
+// feed it into `LLConstantStruct::get` for their class tables; the
+// `Use::set` -> `Value::addUse` chain dereferences the freed Value
+// to read its kind tag and SEGVs (non-deterministically — only when
+// the freed memory has been overwritten).  `getOrCreate` looks up
+// by name in the *current* module's symbol table, returning the
+// existing decl on a cache hit and creating a fresh extern
+// declaration otherwise.
 LLGlobalVariable *getEmptyCache() {
-  static LLGlobalVariable *objcCache;
-  if(!objcCache)
-    objcCache = makeGlobal("_objc_empty_cache", nullptr, "", true, false);
-  return objcCache;
+  return getOrCreate("_objc_empty_cache", getOpaquePtrType(), "", false);
 }
 
 LLConstant *ObjCState::getClassRoTable(ClassDeclaration *decl) {
